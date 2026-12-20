@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ExternalLink, Maximize2, X } from "lucide-react";
+import { ExternalLink, Maximize2, Play, X } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn, formatSeconds } from "@/lib/utils";
 
@@ -16,14 +16,43 @@ interface ReelhouseVideoPlayerProps {
   isAuthenticated: boolean;
 }
 
+interface SafariVideoElement extends HTMLVideoElement {
+  webkitEnterFullscreen?: () => void;
+}
+
+async function requestElementFullscreen(el: HTMLElement | null) {
+  if (!el?.requestFullscreen) return false;
+  try {
+    await el.requestFullscreen();
+    const orientation = screen.orientation as ScreenOrientation & {
+      lock?: (o: string) => Promise<void>;
+    };
+    await orientation?.lock?.("landscape");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function unlockOrientation() {
+  try {
+    screen.orientation?.unlock?.();
+  } catch {
+    // ignore unsupported orientation unlock
+  }
+}
+
 function GoogleDriveEmbed({
   title,
+  poster,
   driveFileId,
 }: {
   title: string;
+  poster?: string;
   driveFileId: string;
 }) {
   const wrapperRef = React.useRef<HTMLDivElement>(null);
+  const [hasStarted, setHasStarted] = React.useState(false);
   const [isTheater, setIsTheater] = React.useState(false);
 
   const embedSrc = `https://drive.google.com/file/d/${encodeURIComponent(
@@ -42,6 +71,7 @@ function GoogleDriveEmbed({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setIsTheater(false);
+        unlockOrientation();
         if (document.fullscreenElement) {
           document.exitFullscreen().catch(() => {});
         }
@@ -49,11 +79,7 @@ function GoogleDriveEmbed({
     };
     const onFsChange = () => {
       if (!document.fullscreenElement) {
-        try {
-          screen.orientation?.unlock?.();
-        } catch {
-          // ignore unsupported orientation unlock
-        }
+        unlockOrientation();
       }
     };
 
@@ -66,29 +92,15 @@ function GoogleDriveEmbed({
     };
   }, [isTheater]);
 
-  const enterTheater = async () => {
+  const enterTheaterAndPlay = async () => {
+    setHasStarted(true);
     setIsTheater(true);
-    const el = wrapperRef.current;
-    if (el?.requestFullscreen) {
-      try {
-        await el.requestFullscreen();
-        const orientation = screen.orientation as ScreenOrientation & {
-          lock?: (o: string) => Promise<void>;
-        };
-        await orientation?.lock?.("landscape");
-      } catch {
-        // Fallback: stay in full-viewport CSS theater mode (iOS Safari, etc.)
-      }
-    }
+    await requestElementFullscreen(wrapperRef.current);
   };
 
   const exitTheater = async () => {
     setIsTheater(false);
-    try {
-      screen.orientation?.unlock?.();
-    } catch {
-      // ignore unsupported orientation unlock
-    }
+    unlockOrientation();
     if (document.fullscreenElement) {
       try {
         await document.exitFullscreen();
@@ -149,27 +161,57 @@ function GoogleDriveEmbed({
             : "aspect-video min-h-[220px] border-y border-white/10 shadow-2xl sm:min-h-0 sm:rounded-xl sm:border"
         )}
       >
-        <div
-          className={cn(
-            "relative w-full bg-black",
-            isTheater
-              ? "aspect-video max-h-full landscape:aspect-auto landscape:h-full"
-              : "h-full"
-          )}
-        >
-          <iframe
-            src={embedSrc}
-            title={title}
-            loading="eager"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
-            allowFullScreen
-            className="absolute inset-0 block h-full w-full border-0"
-          />
-        </div>
-        {isTheater && (
-          <p className="px-4 text-center text-xs text-zinc-400 landscape:hidden">
-            Rotate your phone sideways for full-width video &amp; controls.
-          </p>
+        {hasStarted ? (
+          <>
+            <div
+              className={cn(
+                "relative w-full bg-black",
+                isTheater
+                  ? "aspect-video max-h-full landscape:aspect-auto landscape:h-full"
+                  : "h-full"
+              )}
+            >
+              <iframe
+                src={embedSrc}
+                title={title}
+                loading="eager"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
+                allowFullScreen
+                className="absolute inset-0 block h-full w-full border-0"
+              />
+            </div>
+            {isTheater && (
+              <p className="px-4 text-center text-xs text-zinc-400 landscape:hidden">
+                Rotate your phone sideways for full-width video &amp; controls.
+              </p>
+            )}
+          </>
+        ) : (
+          /* One-tap launcher so playing ALWAYS enters full screen automatically */
+          <button
+            type="button"
+            onClick={enterTheaterAndPlay}
+            aria-label={`Play ${title} in full screen`}
+            className="group relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-zinc-950 text-white cursor-pointer"
+          >
+            {poster && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={poster}
+                alt={title}
+                className="absolute inset-0 h-full w-full object-cover opacity-55 transition-transform duration-500 group-hover:scale-105"
+              />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/35 to-black/45" />
+            <div className="relative z-10 flex flex-col items-center gap-3 px-4 text-center">
+              <span className="flex h-16 w-16 items-center justify-center rounded-full border border-amber-300/60 bg-amber-500 text-zinc-950 shadow-[0_0_36px_rgba(245,158,11,0.55)] transition-transform duration-200 group-hover:scale-110 group-active:scale-95 sm:h-20 sm:w-20">
+                <Play className="ml-1 h-7 w-7 fill-current sm:h-8 sm:w-8" />
+              </span>
+              <span className="rounded-full border border-white/15 bg-black/55 px-3 py-1 text-xs font-medium text-zinc-100 backdrop-blur-sm">
+                Tap to Play in Full Screen
+              </span>
+            </div>
+          </button>
         )}
       </div>
 
@@ -177,22 +219,22 @@ function GoogleDriveEmbed({
       {!isTheater && (
         <div className="flex flex-col gap-2 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-0">
           <p className="text-[11px] leading-snug text-zinc-500 dark:text-zinc-400">
-            For full controls on mobile, tap{" "}
+            Playing opens automatically in{" "}
             <strong className="font-medium text-zinc-700 dark:text-zinc-200">
               Full Screen
             </strong>{" "}
-            (rotates wide) or open in Google Drive.
+            (rotates wide on mobile).
           </p>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0 sm:items-center">
             <Button
               type="button"
               variant="default"
               size="sm"
-              onClick={enterTheater}
+              onClick={enterTheaterAndPlay}
               className="h-9 text-xs sm:h-8"
             >
               <Maximize2 className="h-3.5 w-3.5" />
-              Full Screen
+              {hasStarted ? "Full Screen" : "Play Full Screen"}
             </Button>
             <a
               href={externalUrl}
@@ -223,15 +265,22 @@ export function ReelhouseVideoPlayer({
   initialPositionSeconds = 0,
   isAuthenticated,
 }: ReelhouseVideoPlayerProps) {
-  const videoRef = React.useRef<HTMLVideoElement>(null);
+  const videoRef = React.useRef<SafariVideoElement>(null);
   const lastSavedRef = React.useRef(0);
+  const autoFsRef = React.useRef(false);
 
   // Always use Google Drive's official embedded player for Drive sources
   if (sourceType === "gdrive" && driveFileId) {
-    return <GoogleDriveEmbed title={title} driveFileId={driveFileId} />;
+    return (
+      <GoogleDriveEmbed
+        title={title}
+        poster={poster}
+        driveFileId={driveFileId}
+      />
+    );
   }
 
-  // Native browser video element for direct HTTPS MP4 URLs
+  // Native browser video element for direct HTTPS MP4 URLs (auto fullscreen on play)
   return (
     <div className="-mx-4 w-[calc(100%+2rem)] overflow-hidden border-y border-white/10 bg-black shadow-2xl sm:mx-0 sm:w-full sm:rounded-xl sm:border">
       <video
@@ -241,6 +290,22 @@ export function ReelhouseVideoPlayer({
         controls
         playsInline
         preload="metadata"
+        onPlay={(e) => {
+          if (autoFsRef.current) return;
+          autoFsRef.current = true;
+          const v = e.currentTarget as SafariVideoElement;
+          if (!document.fullscreenElement) {
+            requestElementFullscreen(v).then((entered) => {
+              if (!entered) {
+                v.webkitEnterFullscreen?.();
+              }
+            });
+          }
+        }}
+        onEnded={() => {
+          autoFsRef.current = false;
+          unlockOrientation();
+        }}
         onLoadedMetadata={(e) => {
           if (initialPositionSeconds > 10) {
             try {
