@@ -8,8 +8,6 @@ import {
   Ban,
   Clock,
   Loader2,
-  ShieldCheck,
-  User,
 } from "lucide-react";
 import { BrandLogo } from "@/components/brand/logo";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
@@ -101,18 +99,6 @@ export function AuthForm({
     } finally {
       setLoading(false);
     }
-  };
-
-  const fillDemo = (role: "admin" | "viewer") => {
-    if (role === "admin") {
-      setEmail("admin@reelhouse.local");
-      setPassword("Admin@1234");
-    } else {
-      setEmail("viewer@reelhouse.local");
-      setPassword("Viewer@1234");
-    }
-    setError(null);
-    setErrorKind("error");
   };
 
   return (
@@ -249,32 +235,6 @@ export function AuthForm({
                   {loading && <Loader2 className="h-4 w-4 animate-spin" />}
                   {mode === "login" ? "Sign in" : "Submit Access Request"}
                 </Button>
-
-                {mode === "login" && (
-                  <div className="space-y-2 pt-2">
-                    <p className="text-center font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-                      Quick demo credentials
-                    </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => fillDemo("admin")}
-                        className="flex items-center justify-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/12 px-3 py-1.5 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/20 cursor-pointer"
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        Admin Demo
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => fillDemo("viewer")}
-                        className="flex items-center justify-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-200/80 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
-                      >
-                        <User className="h-3.5 w-3.5" />
-                        Viewer Demo
-                      </button>
-                    </div>
-                  </div>
-                )}
               </CardContent>
 
               <CardFooter className="justify-center border-t border-zinc-200 pt-4 text-xs text-zinc-500 dark:border-white/[0.06] dark:text-zinc-400">
