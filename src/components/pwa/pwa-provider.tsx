@@ -41,11 +41,25 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     checkStandalone();
 
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker
-        .register("/sw.js", { scope: "/" })
-        .catch((err) => {
-          console.warn("Service worker registration skipped:", err);
+      if (process.env.NODE_ENV === "production") {
+        navigator.serviceWorker
+          .register("/sw.js", { scope: "/" })
+          .catch((err) => {
+            console.warn("Service worker registration skipped:", err);
+          });
+      } else {
+        // Avoid stale /_next/static chunks during local development
+        navigator.serviceWorker.getRegistrations().then((regs) => {
+          for (const reg of regs) reg.unregister().catch(() => {});
         });
+        if ("caches" in window) {
+          caches.keys().then((keys) => {
+            for (const key of keys) {
+              if (key.startsWith("reelhouse-")) caches.delete(key).catch(() => {});
+            }
+          });
+        }
+      }
     }
 
     const handlePrompt = (e: Event) => {

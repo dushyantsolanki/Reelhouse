@@ -1,4 +1,4 @@
-const CACHE_VERSION = "reelhouse-v1";
+const CACHE_VERSION = "reelhouse-v2";
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 
@@ -40,8 +40,10 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never cache streaming range requests, API mutations/auth, or admin routes
+  // Never cache streaming range requests, API mutations/auth, admin routes, or dev localhost
   if (
+    url.hostname === "localhost" ||
+    url.hostname === "127.0.0.1" ||
     url.pathname.startsWith("/api/") ||
     url.pathname.startsWith("/admin") ||
     request.headers.has("range")

@@ -25,11 +25,8 @@ npm run dev
 
 Open `http://localhost:3000`.
 
-### Default Seeded Accounts
-- **Admin:** `admin@reelhouse.local` / `Admin@1234`
-- **Viewer:** `viewer@reelhouse.local` / `Viewer@1234`
-
-> Change these via `ADMIN_EMAIL` / `ADMIN_PASSWORD` and set a strong `AUTH_SECRET` before deploying to production.
+### Admin Account
+Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` (plus a strong `AUTH_SECRET`) in `.env.local` before running the app for the first time. New user registrations require admin approval before sign-in.
 
 ## Production Environment Variables
 

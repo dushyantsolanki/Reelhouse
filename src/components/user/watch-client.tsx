@@ -11,7 +11,6 @@ import {
   Eye,
   Globe,
   HardDrive,
-  MonitorPlay,
   Share2,
   Star,
 } from "lucide-react";
@@ -22,7 +21,6 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import {
-  cn,
   formatCompactNumber,
   formatDuration,
   getSafeImageUrl,
@@ -43,9 +41,6 @@ export function WatchClient({
   const router = useRouter();
   const { toast } = useToast();
   const [movie, setMovie] = React.useState(initialMovie);
-  const [playerMode, setPlayerMode] = React.useState<"videojs" | "embed">(
-    "videojs"
-  );
   const [views, setViews] = React.useState(initialMovie.viewsCount);
   const viewTrackedRef = React.useRef(false);
 
@@ -117,8 +112,8 @@ export function WatchClient({
     "/posters/sintel-backdrop.jpg";
 
   return (
-    <main className="mx-auto max-w-7xl px-4 pb-20 pt-24 sm:px-6 lg:px-8">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+    <main className="mx-auto max-w-7xl px-4 pb-20 pt-20 sm:px-6 sm:pt-24 lg:px-8">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-5">
         <Link
           href="/"
           className="inline-flex items-center gap-1.5 text-sm text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
@@ -126,41 +121,9 @@ export function WatchClient({
           <ArrowLeft className="h-4 w-4" />
           Back to library
         </Link>
-
-        {/* Source Player Toggle for Google Drive titles */}
-        {movie.sourceType === "gdrive" && movie.driveFileId && (
-          <div className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-100 p-1 text-xs dark:border-white/10 dark:bg-zinc-900/85">
-            <button
-              type="button"
-              onClick={() => setPlayerMode("videojs")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition-colors cursor-pointer",
-                playerMode === "videojs"
-                  ? "bg-amber-500 text-zinc-100 dark:bg-amber-500 dark:text-zinc-950"
-                  : "text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
-              )}
-            >
-              <MonitorPlay className="h-3.5 w-3.5" />
-              Video.js Stream
-            </button>
-            <button
-              type="button"
-              onClick={() => setPlayerMode("embed")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition-colors cursor-pointer",
-                playerMode === "embed"
-                  ? "bg-amber-500 text-zinc-100 dark:bg-amber-500 dark:text-zinc-950"
-                  : "text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
-              )}
-            >
-              <HardDrive className="h-3.5 w-3.5" />
-              Drive Embed
-            </button>
-          </div>
-        )}
       </div>
 
-      {/* @videojs/react Theater Player */}
+      {/* Google Drive Embedded Player (native HTML5 fallback for direct HTTPS URLs) */}
       <ReelhouseVideoPlayer
         movieId={movie.id}
         title={movie.title}
@@ -170,8 +133,6 @@ export function WatchClient({
         driveFileId={movie.driveFileId}
         initialPositionSeconds={movie.progress?.positionSeconds ?? 0}
         isAuthenticated={isAuthenticated}
-        playerMode={playerMode}
-        onSwitchMode={setPlayerMode}
       />
 
       {/* Movie Details */}
@@ -279,14 +240,16 @@ export function WatchClient({
             <div>
               <dt className="text-xs text-zinc-500">Player Engine</dt>
               <dd className="mt-0.5 font-mono text-xs text-amber-600 dark:text-amber-300">
-                @videojs/react v10
+                {movie.sourceType === "gdrive"
+                  ? "Google Drive Embed"
+                  : "HTML5 Video"}
               </dd>
             </div>
             <div>
               <dt className="text-xs text-zinc-500">Stream Delivery</dt>
               <dd className="mt-0.5 text-zinc-700 dark:text-zinc-200">
                 {movie.sourceType === "gdrive"
-                  ? "Google Drive Range Proxy + Embed Fallback"
+                  ? "Google Drive Embedded Player"
                   : "Direct Adaptive HTTPS Stream"}
               </dd>
             </div>
