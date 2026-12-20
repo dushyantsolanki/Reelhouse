@@ -5,6 +5,7 @@ import { Video, VideoPlayer, VideoSkin } from "@videojs/react/video";
 import "@videojs/react/video/skin.css";
 import { AlertTriangle, ExternalLink, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import GoogleDriveVideo from "@/components/player/google-drive-video";
 import { formatSeconds } from "@/lib/utils";
 
 interface ReelhouseVideoPlayerProps {
@@ -118,22 +119,7 @@ export function ReelhouseVideoPlayer({
   };
 
   if (playerMode === "embed" && driveFileId) {
-    const embedSrc = `https://drive.google.com/file/d/${encodeURIComponent(
-      driveFileId
-    )}/preview`;
-    return (
-      <div className="relative overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
-        <div className="aspect-video w-full">
-          <iframe
-            src={embedSrc}
-            title={title}
-            allow="autoplay; fullscreen; picture-in-picture"
-            allowFullScreen
-            className="h-full w-full border-0"
-          />
-        </div>
-      </div>
-    );
+    return <GoogleDriveVideo fileId={driveFileId} title={title} />;
   }
 
   return (
