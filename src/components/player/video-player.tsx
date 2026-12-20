@@ -1,10 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeft, ExternalLink } from "lucide-react";
-import Link from "next/link";
-import { buttonVariants } from "@/components/ui/button";
-import { cn, formatSeconds } from "@/lib/utils";
+import { Video, VideoPlayer, VideoSkin } from "@videojs/react/video";
+import "@videojs/react/video/skin.css";
+import { AlertTriangle, ExternalLink, RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { formatSeconds } from "@/lib/utils";
 
 interface ReelhouseVideoPlayerProps {
   movieId: string;
@@ -15,77 +16,8 @@ interface ReelhouseVideoPlayerProps {
   driveFileId: string | null;
   initialPositionSeconds?: number;
   isAuthenticated: boolean;
-}
-
-function GoogleDriveEmbed({
-  title,
-  driveFileId,
-}: {
-  title: string;
-  driveFileId: string;
-}) {
-  const embedSrc = `https://drive.google.com/file/d/${encodeURIComponent(
-    driveFileId
-  )}/preview`;
-  const externalUrl = `https://drive.google.com/file/d/${encodeURIComponent(
-    driveFileId
-  )}/view`;
-
-  React.useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, []);
-
-  return (
-    <div className="fixed inset-0 z-[120] flex flex-col bg-black pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-      {/* Minimal Top Bar */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-zinc-950 px-3 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <Link
-            href="/"
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">Back</span>
-          </Link>
-          <p className="truncate text-sm font-medium text-white">{title}</p>
-        </div>
-        <a
-          href={externalUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={cn(
-            buttonVariants({ variant: "outline", size: "sm" }),
-            "h-8 shrink-0 border-white/15 bg-zinc-900 px-2.5 text-xs text-zinc-100 hover:bg-zinc-800"
-          )}
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Open in Drive</span>
-          <span className="sm:hidden">Drive</span>
-        </a>
-      </div>
-
-      {/* Full-Viewport Untransformed Google Drive Embed */}
-      <div className="relative flex flex-1 flex-col items-center justify-center gap-4 overflow-hidden bg-black">
-        <div className="relative aspect-video w-full max-h-full bg-black landscape:aspect-auto landscape:h-full">
-          <iframe
-            src={embedSrc}
-            title={title}
-            loading="eager"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
-            allowFullScreen
-            className="absolute inset-0 block h-full w-full border-0"
-          />
-        </div>
-        <p className="px-4 text-center text-xs text-zinc-400 landscape:hidden">
-          Rotate your phone sideways for full-width video &amp; controls.
-        </p>
-      </div>
-    </div>
-  );
+  playerMode: "videojs" | "embed";
+  onSwitchMode: (mode: "videojs" | "embed") => void;
 }
 
 export function ReelhouseVideoPlayer({
@@ -97,59 +29,189 @@ export function ReelhouseVideoPlayer({
   driveFileId,
   initialPositionSeconds = 0,
   isAuthenticated,
+  playerMode,
+  onSwitchMode,
 }: ReelhouseVideoPlayerProps) {
-  const videoRef = React.useRef<HTMLVideoElement>(null);
+  const wrapperRef = React.useRef<HTMLDivElement>(null);
+  const [streamError, setStreamError] = React.useState<string | null>(null);
+  const [showResumeBanner, setShowResumeBanner] = React.useState(
+    initialPositionSeconds > 10
+  );
+  const restoredRef = React.useRef(false);
   const lastSavedRef = React.useRef(0);
 
-  // Always open Google Drive's official embedded player full-viewport with no mode buttons
-  if (sourceType === "gdrive" && driveFileId) {
-    return <GoogleDriveEmbed title={title} driveFileId={driveFileId} />;
+  // Attach listeners to the underlying <video> element inside @videojs/react
+  React.useEffect(() => {
+    if (playerMode !== "videojs") return;
+
+    const container = wrapperRef.current;
+    if (!container) return;
+
+    const bind = () => {
+      const videoEl = container.querySelector("video");
+      if (!videoEl) return null;
+
+      const handleError = () => {
+        setStreamError(
+          sourceType === "gdrive"
+            ? "Google Drive could not stream directly (it may be private, rate-limited, or over quota). Try switching to the Drive Embed Player below."
+            : "The video stream failed to load or was interrupted."
+        );
+      };
+
+      const handleLoaded = () => {
+        setStreamError(null);
+      };
+
+      const handleTimeUpdate = () => {
+        if (!isAuthenticated) return;
+        const now = Date.now();
+        if (now - lastSavedRef.current < 5000) return;
+        const pos = videoEl.currentTime;
+        const dur = videoEl.duration;
+        if (!Number.isFinite(pos) || pos < 5) return;
+        lastSavedRef.current = now;
+        fetch("/api/progress", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            movieId,
+            positionSeconds: Math.round(pos),
+            durationSeconds: Number.isFinite(dur) ? Math.round(dur) : 0,
+          }),
+        }).catch(() => {});
+      };
+
+      videoEl.addEventListener("error", handleError);
+      videoEl.addEventListener("loadedmetadata", handleLoaded);
+      videoEl.addEventListener("timeupdate", handleTimeUpdate);
+
+      return () => {
+        videoEl.removeEventListener("error", handleError);
+        videoEl.removeEventListener("loadedmetadata", handleLoaded);
+        videoEl.removeEventListener("timeupdate", handleTimeUpdate);
+      };
+    };
+
+    let cleanup = bind();
+    const observer = new MutationObserver(() => {
+      if (!cleanup) {
+        cleanup = bind();
+      }
+    });
+    observer.observe(container, { childList: true, subtree: true });
+
+    return () => {
+      observer.disconnect();
+      cleanup?.();
+    };
+  }, [movieId, isAuthenticated, playerMode, sourceType]);
+
+  const handleResume = () => {
+    const videoEl = wrapperRef.current?.querySelector("video");
+    if (videoEl && initialPositionSeconds > 0 && !restoredRef.current) {
+      videoEl.currentTime = initialPositionSeconds;
+      restoredRef.current = true;
+      videoEl.play().catch(() => {});
+    }
+    setShowResumeBanner(false);
+  };
+
+  if (playerMode === "embed" && driveFileId) {
+    const embedSrc = `https://drive.google.com/file/d/${encodeURIComponent(
+      driveFileId
+    )}/preview`;
+    return (
+      <div className="relative overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
+        <div className="aspect-video w-full">
+          <iframe
+            src={embedSrc}
+            title={title}
+            allow="autoplay; fullscreen; picture-in-picture"
+            allowFullScreen
+            className="h-full w-full border-0"
+          />
+        </div>
+      </div>
+    );
   }
 
-  // Native browser video element for direct HTTPS MP4 URLs
   return (
-    <div className="-mx-4 w-[calc(100%+2rem)] overflow-hidden border-y border-white/10 bg-black shadow-2xl sm:mx-0 sm:w-full sm:rounded-xl sm:border">
-      <video
-        ref={videoRef}
-        src={src}
-        poster={poster}
-        controls
-        playsInline
-        preload="metadata"
-        onLoadedMetadata={(e) => {
-          if (initialPositionSeconds > 10) {
-            try {
-              e.currentTarget.currentTime = initialPositionSeconds;
-            } catch {
-              // ignore seek error before ready
-            }
-          }
-        }}
-        onTimeUpdate={(e) => {
-          if (!isAuthenticated) return;
-          const now = Date.now();
-          if (now - lastSavedRef.current < 5000) return;
-          const pos = e.currentTarget.currentTime;
-          const dur = e.currentTarget.duration;
-          if (!Number.isFinite(pos) || pos < 5) return;
-          lastSavedRef.current = now;
-          fetch("/api/progress", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              movieId,
-              positionSeconds: Math.round(pos),
-              durationSeconds: Number.isFinite(dur) ? Math.round(dur) : 0,
-            }),
-          }).catch(() => {});
-        }}
-        className="aspect-video w-full bg-black object-contain"
-        title={
-          initialPositionSeconds > 10
-            ? `${title} (resumed from ${formatSeconds(initialPositionSeconds)})`
-            : title
-        }
-      />
+    <div ref={wrapperRef} className="space-y-3">
+      <div className="reelhouse-player relative overflow-hidden rounded-xl border border-white/10 bg-black shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
+        <VideoPlayer title={title} poster={poster}>
+          <VideoSkin className="aspect-video w-full bg-black">
+            <Video
+              src={src}
+              playsInline
+              preload="metadata"
+              className="h-full w-full object-contain"
+            />
+          </VideoSkin>
+        </VideoPlayer>
+
+        {showResumeBanner && (
+          <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2.5 rounded-lg border border-amber-500/35 bg-zinc-950/95 px-3.5 py-2 text-xs text-zinc-100 shadow-xl backdrop-blur-md">
+            <span>
+              Resume from{" "}
+              <strong className="font-mono text-amber-300">
+                {formatSeconds(initialPositionSeconds)}
+              </strong>
+              ?
+            </span>
+            <Button size="sm" className="h-6 px-2.5 text-[11px]" onClick={handleResume}>
+              Resume
+            </Button>
+            <button
+              type="button"
+              onClick={() => setShowResumeBanner(false)}
+              className="text-zinc-400 hover:text-white cursor-pointer"
+            >
+              Start over
+            </button>
+          </div>
+        )}
+
+        {streamError && (
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-zinc-950/95 p-6 text-center backdrop-blur-md">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-300">
+              <AlertTriangle className="h-5 w-5" />
+            </div>
+            <h3 className="text-base font-semibold text-white">
+              Playback Stream Interrupted
+            </h3>
+            <p className="mt-1.5 max-w-md text-xs text-zinc-400 leading-relaxed">
+              {streamError}
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+              {sourceType === "gdrive" && driveFileId && (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                  setStreamError(null);
+                  onSwitchMode("embed");
+                }}
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Switch to Drive Embed Player
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setStreamError(null);
+                  const videoEl = wrapperRef.current?.querySelector("video");
+                  videoEl?.load();
+                }}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry Stream
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

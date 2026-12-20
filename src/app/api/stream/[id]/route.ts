@@ -2,68 +2,25 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import {
   extractDriveConfirmUrlFromHtml,
-  extractFilenameFromContentDisposition,
   getDriveDownloadUrl,
   getDriveLegacyDownloadUrl,
-  resolveVideoMimeType,
 } from "@/lib/drive";
 import { getMovieById } from "@/lib/movies";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const USER_AGENT =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-
-interface CachedResolvedDriveUrl {
-  url: string;
-  cookie?: string;
-  expiresAt: number;
-}
-
-const globalForDriveCache = globalThis as unknown as {
-  __reelhouseDriveStreamCache?: Map<string, CachedResolvedDriveUrl>;
-};
-
-const CACHE_TTL_MS = 15 * 60 * 1000;
-
-function getDriveCache(): Map<string, CachedResolvedDriveUrl> {
-  if (!globalForDriveCache.__reelhouseDriveStreamCache) {
-    globalForDriveCache.__reelhouseDriveStreamCache = new Map();
-  }
-  return globalForDriveCache.__reelhouseDriveStreamCache;
-}
-
 async function fetchDriveStream(
   fileId: string,
   rangeHeader: string | null,
-  signal: AbortSignal,
-  method: "GET" | "HEAD" = "GET"
+  signal: AbortSignal
 ): Promise<Response> {
-  const cache = getDriveCache();
-  const cached = cache.get(fileId);
-
-  const buildHeaders = (cookie?: string) => {
-    const h = new Headers({ "User-Agent": USER_AGENT });
-    if (rangeHeader) h.set("Range", rangeHeader);
-    if (cookie) h.set("Cookie", cookie);
-    return h;
-  };
-
-  // Try cached resolved download URL first for instant seeking
-  if (cached && cached.expiresAt > Date.now()) {
-    const res = await fetch(cached.url, {
-      method,
-      headers: buildHeaders(cached.cookie),
-      redirect: "follow",
-      signal,
-    });
-    const contentType = (res.headers.get("content-type") || "").toLowerCase();
-    if ((res.ok || res.status === 206) && !contentType.includes("text/html")) {
-      return res;
-    }
-    res.body?.cancel().catch(() => {});
-    cache.delete(fileId);
+  const upstreamHeaders = new Headers({
+    "User-Agent":
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+  });
+  if (rangeHeader) {
+    upstreamHeaders.set("Range", rangeHeader);
   }
 
   const candidateUrls = [
@@ -75,8 +32,8 @@ async function fetchDriveStream(
 
   for (const url of candidateUrls) {
     const res = await fetch(url, {
-      method,
-      headers: buildHeaders(),
+      method: "GET",
+      headers: upstreamHeaders,
       redirect: "follow",
       signal,
     });
@@ -85,48 +42,32 @@ async function fetchDriveStream(
     const contentType = (res.headers.get("content-type") || "").toLowerCase();
 
     // Direct binary/video stream returned
-    if ((res.ok || res.status === 206) && !contentType.includes("text/html")) {
-      cache.set(fileId, {
-        url: res.url || url,
-        expiresAt: Date.now() + CACHE_TTL_MS,
-      });
+    if (!contentType.includes("text/html")) {
       return res;
     }
 
-    // For HEAD requests encountering HTML interstitial, switch to GET so we can parse the confirm form
-    if (method === "HEAD" && contentType.includes("text/html")) {
-      continue;
-    }
-
     // Google Drive returned a virus-scan confirmation page for large files
-    if (contentType.includes("text/html")) {
-      const html = await res.text();
-      const confirmUrl = extractDriveConfirmUrlFromHtml(html, fileId);
-      if (confirmUrl) {
-        const setCookie = res.headers.get("set-cookie");
-        const cookie = setCookie ? setCookie.split(";")[0] : undefined;
-        const confirmRes = await fetch(confirmUrl, {
-          method,
-          headers: buildHeaders(cookie),
-          redirect: "follow",
-          signal,
-        });
-        const confirmType = (
-          confirmRes.headers.get("content-type") || ""
-        ).toLowerCase();
-        if (
-          (confirmRes.ok || confirmRes.status === 206) &&
-          !confirmType.includes("text/html")
-        ) {
-          cache.set(fileId, {
-            url: confirmRes.url || confirmUrl,
-            cookie,
-            expiresAt: Date.now() + CACHE_TTL_MS,
-          });
-          return confirmRes;
-        }
-        lastResponse = confirmRes;
+    const html = await res.text();
+    const confirmUrl = extractDriveConfirmUrlFromHtml(html, fileId);
+    if (confirmUrl) {
+      const setCookie = res.headers.get("set-cookie");
+      const retryHeaders = new Headers(upstreamHeaders);
+      if (setCookie) {
+        retryHeaders.set("Cookie", setCookie.split(";")[0]);
       }
+      const confirmRes = await fetch(confirmUrl, {
+        method: "GET",
+        headers: retryHeaders,
+        redirect: "follow",
+        signal,
+      });
+      const confirmType = (
+        confirmRes.headers.get("content-type") || ""
+      ).toLowerCase();
+      if (!confirmType.includes("text/html")) {
+        return confirmRes;
+      }
+      lastResponse = confirmRes;
     }
   }
 
@@ -136,10 +77,9 @@ async function fetchDriveStream(
   );
 }
 
-async function handleStream(
+export async function GET(
   request: Request,
-  context: { params: Promise<{ id: string }> },
-  method: "GET" | "HEAD"
+  context: { params: Promise<{ id: string }> }
 ) {
   try {
     const session = await getSession();
@@ -175,8 +115,7 @@ async function handleStream(
     const upstream = await fetchDriveStream(
       movie.driveFileId,
       rangeHeader,
-      request.signal,
-      method
+      request.signal
     );
 
     const upstreamType = (
@@ -206,20 +145,15 @@ async function handleStream(
       );
     }
 
-    const filename = extractFilenameFromContentDisposition(
-      upstream.headers.get("content-disposition")
-    );
-    const safeType = resolveVideoMimeType(upstreamType, filename);
-
     const responseHeaders = new Headers();
+    const safeType =
+      upstreamType && upstreamType !== "application/octet-stream"
+        ? upstreamType
+        : "video/mp4";
     responseHeaders.set("Content-Type", safeType);
-    responseHeaders.set("Content-Disposition", "inline");
     responseHeaders.set("Accept-Ranges", "bytes");
     responseHeaders.set("Cache-Control", "private, max-age=0, no-store");
     responseHeaders.set("X-Content-Type-Options", "nosniff");
-    if (filename) {
-      responseHeaders.set("X-Reelhouse-Filename", encodeURIComponent(filename));
-    }
 
     const contentLength = upstream.headers.get("content-length");
     if (contentLength) {
@@ -231,7 +165,7 @@ async function handleStream(
       responseHeaders.set("Content-Range", contentRange);
     }
 
-    return new Response(method === "HEAD" ? null : upstream.body, {
+    return new Response(upstream.body, {
       status: upstream.status === 206 ? 206 : 200,
       headers: responseHeaders,
     });
@@ -239,24 +173,10 @@ async function handleStream(
     if (error instanceof Error && error.name === "AbortError") {
       return new Response(null, { status: 499 });
     }
-    console.error(`${method} /api/stream/[id] error:`, error);
+    console.error("GET /api/stream/[id] error:", error);
     return NextResponse.json(
       { error: "Stream proxy failed unexpectedly." },
       { status: 500 }
     );
   }
-}
-
-export async function GET(
-  request: Request,
-  context: { params: Promise<{ id: string }> }
-) {
-  return handleStream(request, context, "GET");
-}
-
-export async function HEAD(
-  request: Request,
-  context: { params: Promise<{ id: string }> }
-) {
-  return handleStream(request, context, "HEAD");
 }
